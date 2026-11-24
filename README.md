@@ -1,6 +1,6 @@
 # Foosball Simulator
 
-A time-stepped probabilistic foosball simulator where players, rods, and ball physics are modeled continuously with friction, reaction time, and hand-switching delays. Strategies control rod positioning and shot decisions each tick, and skill parameters add noise to shots. Built as a foundation for Monte Carlo analysis and eventually RL self-play agents.
+A time-stepped probabilistic foosball simulator where players, rods, and ball physics are modeled continuously with friction, reaction time, and hand-switching delays. Strategies control rod positioning and shot decisions each tick, and skill parameters add noise to shots. On top of it: Monte Carlo analysis, a genetic algorithm over a 17-gene strategy genome, PPO agents trained in a custom Gymnasium environment, and an Elo ladder that ranks them all.
 
 > [Progress slideshow](https://docs.google.com/presentation/d/1WwC7birlvtY4RJgm4wU8oJ-nC4ZbmzimYfUHUty_2lY)
 
@@ -8,6 +8,7 @@ A time-stepped probabilistic foosball simulator where players, rods, and ball ph
 
 - [Setup](#setup)
 - [Quick start](#quick-start)
+- [Results](#results)
 - [How the simulation works](#how-the-simulation-works)
 - [Project layout](#project-layout)
 - [Tools](#tools)
@@ -28,7 +29,9 @@ pip install -r requirements.txt
 | `python play.py [seed]` | Simulate one point and open the scrubbable replay viewer |
 | `python playground.py` | Physics sandbox: one rod, one ball, sliders for every contact parameter |
 | `python main.py` | Run the Monte Carlo experiments (strategy matchups, 5000 points each) |
-| `python evolution.py` | Evolve a parameterized strategy with a genetic algorithm |
+| `python evolution.py [--seed N] [--out-dir DIR]` | Evolve a parameterized strategy with a genetic algorithm |
+| `python train_ppo.py --steps N --out PATH [--seed N] [--selfplay]` | Train a PPO shot policy (needs `requirements-rl.txt`) |
+| `python elo.py --points 400 --ppo NAME=PATH ...` | Rank baselines, the GA champion and PPO models on an Elo ladder |
 | `python debug_scripts/find_seeds.py [n]` | Scan seeds `0..n-1` for known physics bugs and count them |
 | `python debug_scripts/debug_face_slide.py <seed>` | Replay a face slide in isolation and trace every contact substep |
 | `python debug_scripts/debug_snap.py <seed>` | Trace held-rod snaps (ball teleported onto a player's face) |
@@ -37,6 +40,30 @@ pip install -r requirements.txt
 | `python time_sim.py` | Benchmark simulation throughput (points per second) |
 | `pytest` | Fast regression suite (a few seconds); needs `pip install -r requirements-dev.txt` |
 | `pytest -m slow` | Seed sweep: invariants and detector counts against recorded baselines (~25 s) |
+
+## Results
+
+All numbers below come from one commit (4d08c61): a genetic algorithm run, three PPO seeds, and an Elo ladder over all of them. Full details and reproduction steps are in [docs/ppo-notes.md](docs/ppo-notes.md).
+
+**Genetic algorithm** (80 generations, population 50). Fitness = round-robin within the population + fixed hand-coded baselines + a sampled Hall of Fame of past champions. The champion's 500-point benchmark against the six hand-coded strategies (both sides, z-test on wins vs losses):
+
+| vs | SmackBall | AimAtGap | HardOffense | DefensiveWall | ReactiveBlock | TiltAndGap |
+|---|---|---|---|---|---|---|
+| Result | win (z=+3.4) | win (z=+4.8) | win (z=+3.4) | tie (z=-0.9) | tie (z=+0.4) | loss (z=-2.4) |
+
+![Evolution stats](docs/img/evolution_stats.png)
+
+The best fitness line is flat after about generation 10 because fitness is measured against opponents that keep improving (the population and the Hall of Fame). Progress against fixed opponents is tracked separately by the per-generation benchmark. Evolution pushed nearly all skill weight into `movement_control` and set `offensive_bias` near 0: in this model, positioning matters more than shot accuracy.
+
+**PPO** ([train_ppo.py](train_ppo.py)). The agent keeps the GA champion's movement and positioning and learns only the shot choice (aim x speed x commit) from a 47-float observation. 2M steps against a fixed pool, then 500k steps of self-play against frozen snapshots of itself. All three seeds improve from about 0.35 to about 0.45 mean win rate and plateau around 1.5M steps.
+
+**Elo ladder** ([elo.py](elo.py)). Round robin at 400 points per pair, half on each side, fitted with Bradley-Terry and 95% bootstrap confidence intervals.
+
+![Elo ladder](docs/img/ladder.png)
+
+- The GA champion ranks 3rd of 13, level with ReactiveBlock and behind TiltAndGap and DefensiveWall.
+- PPO lands mid-ladder on every seed (1470-1492), below the GA champion it shares a body with, so the learned shot choice is weaker than the GA's fixed shot mixture.
+- Self-play gives a small, consistent gain (about +10 Elo on average across seeds); only one seed's confidence intervals separate.
 
 ## How the simulation works
 
@@ -72,6 +99,11 @@ Rod rotation is modelled as an x-offset (`x_offset`, up to ±`ROD_X_REACH`). A r
 | [monte_carlo.py](monte_carlo.py) | `run_monte_carlo()`: plays many points and aggregates win rates, point lengths, and an optional ball-position heatmap. |
 | [main.py](main.py) | A fixed set of strategy-vs-strategy and skill-gap experiments. Prints stats and saves heatmaps to `output/`. |
 | [evolution.py](evolution.py) | Genetic algorithm over `ParameterizedStrategy` genomes: round-robin tournaments, crossover, mutation, and a benchmark against the hand-coded strategies. |
+| [observation.py](observation.py) | `build_obs()`: 47-float observation, mirrored for team 1 so one network plays both sides. |
+| [foosball_env.py](foosball_env.py) | `FoosballEnv`: Gymnasium environment, one point per episode, one tick per step, reward +1/-1/0. Opponent sampled from a pool each episode. |
+| [ppo_strategy.py](ppo_strategy.py) | `PPOStrategy`: the GA champion's body with a learned `choose_hit`. |
+| [train_ppo.py](train_ppo.py) | stable-baselines3 PPO on parallel workers, periodic eval CSV, optional self-play snapshots. |
+| [elo.py](elo.py) | Round-robin ladder, Bradley-Terry Elo fit, bootstrap confidence intervals. |
 | [visualization.py](visualization.py) | Field drawing, GIF replays, the interactive replay viewer, stats and heatmap plots, and evolution plots. |
 
 ### Tools
