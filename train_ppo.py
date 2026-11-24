@@ -34,12 +34,12 @@ EVAL_POINTS = 50          # per opponent, half on each side
 SNAPSHOT_EVERY = 250_000
 
 
-def make_env(rank: int):
+def make_env(rank: int, seed: int = 0):
     def _init():
         import torch
         torch.set_num_threads(1)   # one thread per worker process
         env = FoosballEnv()
-        env.reset(seed=1000 + rank)
+        env.reset(seed=1000 + 100 * seed + rank)
         return env
     return _init
 
@@ -69,6 +69,7 @@ def main() -> None:
     ap.add_argument("--selfplay", action="store_true")
     ap.add_argument("--envs", type=int, default=N_ENVS)
     ap.add_argument("--snap-every", type=int, default=SNAPSHOT_EVERY)
+    ap.add_argument("--seed", type=int, default=0, help="seeds env workers and network init")
     args = ap.parse_args()
 
     from stable_baselines3 import PPO
@@ -118,7 +119,7 @@ def main() -> None:
                 self._snapshot(n)
             return True
 
-    venv = VecMonitor(SubprocVecEnv([make_env(i) for i in range(args.envs)]))
+    venv = VecMonitor(SubprocVecEnv([make_env(i, args.seed) for i in range(args.envs)]))
     if args.init:
         model = PPO.load(args.init, env=venv, device="cpu")
     else:
@@ -135,6 +136,7 @@ def main() -> None:
             learning_rate=3e-4,
             device="cpu",
             verbose=0,
+            seed=args.seed,
         )
     model.learn(args.steps, callback=Hooks(), reset_num_timesteps=args.init is None)
     model.save(args.out)
