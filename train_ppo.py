@@ -94,6 +94,7 @@ def main() -> None:
         def _on_training_start(self) -> None:
             # a resumed run continues num_timesteps, so count from where it starts
             n = self.model.num_timesteps
+            self.n0, self.t0 = n, time.time()   # throughput counts only this run's steps
             self.next_eval = n
             self.next_snap = n + args.snap_every
             if args.selfplay:
@@ -111,7 +112,7 @@ def main() -> None:
                     if new:
                         w.writerow(["steps", "mean"] + list(res))
                     w.writerow([n, f"{np.mean(list(res.values())):.3f}"] + [f"{v:.3f}" for v in res.values()])
-                print(f"[{n:>9,} steps, {n / (time.time() - self.t0):,.0f}/s] "
+                print(f"[{n:>9,} steps, {(n - self.n0) / max(time.time() - self.t0, 1e-9):,.0f}/s] "
                       f"mean wr {np.mean(list(res.values())):.3f}  " +
                       "  ".join(f"{k}={v:.2f}" for k, v in res.items()), flush=True)
             if args.selfplay and n >= self.next_snap:

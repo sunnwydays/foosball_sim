@@ -29,6 +29,7 @@ BASE_POINTS = 32        # per agent per baseline
 HOF_SAMPLE = 6          # past champions each agent plays per generation
 HOF_POINTS = 16         # per agent per sampled champion
 FITNESS_WEIGHTS = {"rr": 1.0, "base": 1.0, "hof": 1.0}  # renormalized over the parts present
+SEED = None             # set by --seed; recorded in run_config.json
 BENCHMARK_POINTS = 500  # per baseline, final benchmark of the champion
 GEN_BENCH_POINTS = 40   # per baseline, each generation's best (RR win rate is
                         # relative to the population, so it can't show progress)
@@ -544,6 +545,7 @@ def _run_config() -> dict:
         "BASE_POINTS": BASE_POINTS, "HOF_SAMPLE": HOF_SAMPLE, "HOF_POINTS": HOF_POINTS,
         "FITNESS_WEIGHTS": FITNESS_WEIGHTS, "FROZEN_GENES": FROZEN_GENES,
         "GEN_BENCH_POINTS": GEN_BENCH_POINTS, "BENCHMARK_POINTS": BENCHMARK_POINTS,
+        "SEED": SEED,
     }
 
 def main(out_dir: str = "output") -> None:
@@ -610,7 +612,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", action="store_true", help="tiny run under cProfile")
     parser.add_argument("--out-dir", default=None, help="default: output (output/profile with --profile)")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="seeds the initial population, selection and mutation "
+                             "(match outcomes in worker processes stay unseeded)")
     cli = parser.parse_args()
+    if cli.seed is not None:
+        SEED = cli.seed
+        random.seed(SEED)
+        np.random.seed(SEED)
 
     if cli.profile:
         import cProfile, pstats, io
